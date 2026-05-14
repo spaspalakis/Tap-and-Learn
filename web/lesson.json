@@ -1,0 +1,223 @@
+{
+  "version": 2,
+  "title": "Tap and Learn — σελίδες εγγράφου",
+  "source": "pdf.docx → PDF (LibreOffice) → PNG",
+  "pages": [
+    {
+      "id": "doc-page-1",
+      "title": "Σελίδα 1 (όπως στο έγγραφο)",
+      "image": "assets/doc/page-1.png",
+      "width": 1684,
+      "height": 1191,
+      "hotspots": [
+        {
+          "id": "hotspot-1778764741090",
+          "label": "What's this?",
+          "message": "What's this?",
+          "x": 0.274375,
+          "y": 0.19349117509880454,
+          "w": 0.25118923611111116,
+          "h": 0.08768441465989146
+        },
+        {
+          "id": "hotspot-1778764902440",
+          "label": "Ten pens",
+          "message": "Ten pens",
+          "x": 0.5718185763888889,
+          "y": 0.15358887497852075,
+          "w": 0.22881076388888888,
+          "h": 0.08484915433144316
+        },
+        {
+          "id": "hotspot-1778765010951",
+          "label": "What are they?",
+          "message": "Μήνυμα όταν πατηθεί.",
+          "x": 0.48973524305555555,
+          "y": 0.015023197584505486,
+          "w": 0.2974956597222222,
+          "h": 0.08554876402287846
+        },
+        {
+          "id": "hotspot-1778765034382",
+          "label": "Tt",
+          "message": "Tt",
+          "x": 0.2803515625,
+          "y": 0,
+          "w": 0.1730859375,
+          "h": 0.15779880698136828
+        },
+        {
+          "id": "hotspot-1778765072285",
+          "label": "Kk",
+          "message": "Kk",
+          "x": 0.06140625,
+          "y": 0.0037312516876549574,
+          "w": 0.20533420138888892,
+          "h": 0.15966443282519577
+        },
+        {
+          "id": "hotspot-1778765088238",
+          "label": "Pp",
+          "message": "Pp",
+          "x": 0.09376736111111111,
+          "y": 0.16662984510395953,
+          "w": 0.19094184027777777,
+          "h": 0.17209784716596707
+        },
+        {
+          "id": "hotspot-1778765104597",
+          "label": "It's a pen",
+          "message": "It's a pen",
+          "x": 0.07094618055555556,
+          "y": 0.3931622358052876,
+          "w": 0.20475694444444442,
+          "h": 0.08212435869111617
+        },
+        {
+          "id": "hotspot-1778765124909",
+          "label": "Pen",
+          "message": "Pen",
+          "x": 0.30072916666666666,
+          "y": 0.3038515354591649,
+          "w": 0.13284722222222223,
+          "h": 0.2679443748926038
+        },
+        {
+          "id": "hotspot-1778765150005",
+          "label": "Look! A pink pencil on a pink",
+          "message": "Look! A pink pencil on a pink",
+          "x": 0.3243185763888889,
+          "y": 0.5675430198590962,
+          "w": 0.5478689236111112,
+          "h": 0.08608881360924958
+        },
+        {
+          "id": "hotspot-1778765197588",
+          "label": "Look! A koala is on a net",
+          "message": "Look! A koala is on a net",
+          "x": 0.5282421875,
+          "y": 0.6966332817831455,
+          "w": 0.23547309027777785,
+          "h": 0.21757247710926186
+        },
+        {
+          "id": "hotspot-1778765247099",
+          "label": "tell, let, met",
+          "message": "tell, let, met",
+          "x": 0.08121527777777778,
+          "y": 0.6091084272283183,
+          "w": 0.21923177083333334,
+          "h": 0.2988438029309963
+        }
+      ]
+    },
+    {
+      "id": "doc-page-2",
+      "title": "Σελίδα 2 (όπως στο έγγραφο)",
+      "image": "assets/doc/page-2.png",
+      "width": 1684,
+      "height": 1191,
+      "hotspots": [
+        {
+          "id": "nala-speech",
+          "label": "Nala — φούσκα",
+          "message": "Hello! My name is Nala!",
+          "x": 0.02,
+          "y": 0.02,
+          "w": 0.28,
+          "h": 0.2
+        },
+        {
+          "id": "nala-character",
+          "label": "Nala",
+          "message": "This is Nala the cat.",
+          "x": 0.02,
+          "y": 0.225,
+          "w": 0.28,
+          "h": 0.3
+        },
+        {
+          "id": "digi-speech",
+          "label": "Digi — φούσκα",
+          "message": "Hi! I'm Digi!",
+          "x": 0.31,
+          "y": 0.02,
+          "w": 0.28,
+          "h": 0.2
+        },
+        {
+          "id": "digi-character",
+          "label": "Digi",
+          "message": "This is Digi the robot.",
+          "x": 0.31,
+          "y": 0.22,
+          "w": 0.18,
+          "h": 0.24
+        },
+        {
+          "id": "trace-k",
+          "label": "Ίχνος K / k",
+          "message": "Tracing: K and k — follow the numbers!",
+          "x": 0.58,
+          "y": 0.08,
+          "w": 0.38,
+          "h": 0.22
+        },
+        {
+          "id": "trace-p",
+          "label": "Ίχνος P / p",
+          "message": "Tracing: P and p.",
+          "x": 0.58,
+          "y": 0.32,
+          "w": 0.38,
+          "h": 0.22
+        },
+        {
+          "id": "trace-t",
+          "label": "Ίχνος T / t",
+          "message": "Tracing: T and t.",
+          "x": 0.58,
+          "y": 0.56,
+          "w": 0.38,
+          "h": 0.22
+        },
+        {
+          "id": "now-you",
+          "label": "Now you!",
+          "message": "Now you! — η σειρά σου.",
+          "x": 0.02,
+          "y": 0.52,
+          "w": 0.28,
+          "h": 0.1
+        },
+        {
+          "id": "emoji-like",
+          "label": "I like",
+          "message": "I like…",
+          "x": 0.04,
+          "y": 0.64,
+          "w": 0.14,
+          "h": 0.2
+        },
+        {
+          "id": "emoji-dislike",
+          "label": "I don't like",
+          "message": "I don't like…",
+          "x": 0.22,
+          "y": 0.64,
+          "w": 0.16,
+          "h": 0.2
+        },
+        {
+          "id": "scale-pink-yellow",
+          "label": "Ζυγαριά pink / yellow",
+          "message": "Pink και yellow στη ζυγαριά.",
+          "x": 0.42,
+          "y": 0.62,
+          "w": 0.52,
+          "h": 0.3
+        }
+      ]
+    }
+  ]
+}
