@@ -5,6 +5,10 @@
  */
 
 const HS_STORAGE_KEY = "tap-and-learn-hotspots-v2";
+/** Μετα-δεδομένα στο ίδιο αντικείμενο localStorage: υπογραφή baseline hotspots από lesson.json ανά page.id */
+const HS_META_KEY = "__baselineSig";
+/** Υπογραφή όλων των hotspots του αρχείου — αν αλλάξει το JSON, σβήνουμε overrides (λύνει κινητά με stale cache). */
+const LS_DIGEST_KEY = "tap-and-learn-lesson-digest";
 
 const els = {
   pageImg: document.getElementById("page-img"),
@@ -83,13 +87,75 @@ function saveHotspotOverrides(obj) {
   localStorage.setItem(HS_STORAGE_KEY, JSON.stringify(obj));
 }
 
+/** Σταθερή υπογραφή των hotspots όπως στο αρχείο lesson.json (όχι overrides). Αν αλλάξει το αρχείο, τα overrides για τη σελίδα ακυρώνονται. */
+function hotspotBaselineSignature(hotspots) {
+  const rows = (hotspots || []).map((h) => ({
+    id: h.id,
+    x: h.x,
+    y: h.y,
+    w: h.w,
+    h: h.h,
+    label: h.label,
+    message: h.message,
+  }));
+  rows.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  return JSON.stringify(rows);
+}
+
+/** Σταθερή υπογραφή όλων των σελίδων/hotspots όπως στο τρέχον lesson.json (μόνο για σύγκριση digest). */
+function digestLessonHotspots(lf) {
+  if (!lf?.pages) return "";
+  return lf.pages
+    .map((p) => {
+      const hs = [...(p.hotspots || [])].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      return `${p.id}:${JSON.stringify(hs)}`;
+    })
+    .join("|");
+}
+
+/** @param {Record<string, unknown>} o @param {string} pageId */
+function setPageBaselineMeta(o, pageId) {
+  if (!lessonFile) return;
+  if (!o[HS_META_KEY] || typeof o[HS_META_KEY] !== "object") o[HS_META_KEY] = {};
+  const fp = lessonFile.pages.find((x) => x.id === pageId);
+  /** @type {Record<string, string>} */
+  const meta = /** @type {Record<string, string>} */ (o[HS_META_KEY]);
+  meta[pageId] = hotspotBaselineSignature(fp?.hotspots || []);
+}
+
 function mergeLessonFromFileAndStorage() {
   if (!lessonFile) return;
   lesson = deepClone(lessonFile);
   const o = loadHotspotOverrides();
+  /** @type {Record<string, string>} */
+  const meta =
+    o[HS_META_KEY] && typeof o[HS_META_KEY] === "object"
+      ? { .../** @type {Record<string, string>} */ (o[HS_META_KEY]) }
+      : {};
+  let dirty = false;
+
   for (const p of lesson.pages) {
-    if (Array.isArray(o[p.id])) p.hotspots = deepClone(o[p.id]);
+    const fp = lessonFile.pages.find((x) => x.id === p.id);
+    const sig = hotspotBaselineSignature(fp?.hotspots || []);
+    if (Array.isArray(o[p.id])) {
+      if (meta[p.id] !== sig) {
+        delete o[p.id];
+        delete meta[p.id];
+        dirty = true;
+      } else {
+        p.hotspots = deepClone(o[p.id]);
+      }
+    }
   }
+  for (const key of Object.keys(meta)) {
+    if (key === HS_META_KEY) continue;
+    if (!lesson.pages.some((pg) => pg.id === key)) {
+      delete meta[key];
+      dirty = true;
+    }
+  }
+  o[HS_META_KEY] = meta;
+  if (dirty) saveHotspotOverrides(o);
 }
 
 function getFileHotspotsForPageId(pageId) {
@@ -264,6 +330,7 @@ function appendHotspotToStorage(pageId, hotspot) {
   const o = loadHotspotOverrides();
   if (!o[pageId]) o[pageId] = deepClone(getFileHotspotsForPageId(pageId));
   o[pageId].push(hotspot);
+  setPageBaselineMeta(o, pageId);
   saveHotspotOverrides(o);
   mergeLessonFromFileAndStorage();
 }
@@ -279,8 +346,15 @@ function deleteHotspotAt(pageId, index) {
   const list = [...(o[pageId] ?? deepClone(base))];
   if (index < 0 || index >= list.length) return;
   list.splice(index, 1);
-  if (list.length === 0) delete o[pageId];
-  else o[pageId] = list;
+  if (list.length === 0) {
+    delete o[pageId];
+    if (o[HS_META_KEY] && typeof o[HS_META_KEY] === "object") {
+      delete /** @type {Record<string, string>} */ (o[HS_META_KEY])[pageId];
+    }
+  } else {
+    o[pageId] = list;
+    setPageBaselineMeta(o, pageId);
+  }
   saveHotspotOverrides(o);
   mergeLessonFromFileAndStorage();
 }
@@ -288,6 +362,9 @@ function deleteHotspotAt(pageId, index) {
 function resetHotspotsPage(pageId) {
   const o = loadHotspotOverrides();
   delete o[pageId];
+  if (o[HS_META_KEY] && typeof o[HS_META_KEY] === "object") {
+    delete /** @type {Record<string, string>} */ (o[HS_META_KEY])[pageId];
+  }
   saveHotspotOverrides(o);
   mergeLessonFromFileAndStorage();
 }
@@ -342,6 +419,7 @@ function replaceHotspotAt(pageId, index, hotspot) {
   if (index < 0 || index >= list.length) return;
   list[index] = hotspot;
   o[pageId] = list;
+  setPageBaselineMeta(o, pageId);
   saveHotspotOverrides(o);
   mergeLessonFromFileAndStorage();
 }
@@ -766,10 +844,35 @@ function initEditor() {
 }
 
 async function loadLesson() {
-  const res = await fetch("lesson.json", { cache: "no-store" });
+  const q = new URLSearchParams(window.location.search);
+  if (q.has("clearLs")) {
+    localStorage.removeItem(HS_STORAGE_KEY);
+    localStorage.removeItem(LS_DIGEST_KEY);
+    q.delete("clearLs");
+    const qs = q.toString();
+    window.location.replace(`${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`);
+    return;
+  }
+
+  const url = `lesson.json?cb=${Date.now()}`;
+  const res = await fetch(url, {
+    cache: "no-store",
+    headers: {
+      "Cache-Control": "no-cache",
+      Pragma: "no-cache",
+    },
+  });
   if (!res.ok) throw new Error(`lesson.json: ${res.status}`);
   lessonFile = await res.json();
   if (!lessonFile.pages?.length) throw new Error("Άδειο lesson.pages");
+
+  const digest = digestLessonHotspots(lessonFile);
+  const prevDigest = localStorage.getItem(LS_DIGEST_KEY);
+  if (prevDigest !== null && prevDigest !== digest) {
+    localStorage.removeItem(HS_STORAGE_KEY);
+  }
+  localStorage.setItem(LS_DIGEST_KEY, digest);
+
   mergeLessonFromFileAndStorage();
   showPage(0);
   if (editorMode) initEditor();

@@ -1,0 +1,20 @@
+{
+  "name": "Tap and Learn",
+  "short_name": "Tap & Learn",
+  "description": "Διαδραστικό υλικό — σελίδες και hotspots",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0f0f14",
+  "theme_color": "#1a1a2e",
+  "lang": "el",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
