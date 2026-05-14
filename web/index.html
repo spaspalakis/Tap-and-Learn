@@ -29,9 +29,10 @@
         <a class="editor-exit" href="./">Έξοδος</a>
       </div>
       <p class="editor-help">
-        Άνοιξε <strong>?editor=1</strong> για αυτό το πάνελ. Πάτα «Σχεδίαση ON», μετά
-        <strong>σύρε</strong> πάνω στη σελίδα για νέο ορθογώνιο. Αποθηκεύεται στον browser·
-        «Λήψη lesson.json» για να αντικαταστήσεις το αρχείο στο project.
+        Άνοιξε <strong>?editor=1</strong> για αυτό το πάνελ. Με «Σχεδίαση OFF» πάτα ένα κουτί στην εικόνα
+        ή τη λίστα για <strong>επεξεργασία</strong> (κείμενο + θέση/μέγεθος με αριθμούς ή σύρσιμο στη σελίδα).
+        «Σχεδίαση ON» και <strong>σύρε</strong> για νέο ορθογώνιο. Αποθηκεύεται στον browser·
+        «Λήψη lesson.json» για μόνιμο αρχείο στο project.
       </p>
       <div class="editor-row">
         <button type="button" class="editor-btn" id="editor-draw-toggle" aria-pressed="false">
@@ -61,6 +62,44 @@
         </div>
       </div>
       <p class="editor-hint" id="editor-hint"></p>
+      <div class="editor-selected" id="editor-selected" hidden>
+        <p class="editor-selected-title">Επιλεγμένο κουτί</p>
+        <p class="editor-selected-hint">Σύρε το εσωτερικό για μετακίνηση· τις λαβές για αλλαγή μεγέθους.</p>
+        <label class="editor-field"
+          >id
+          <input type="text" id="editor-sel-id" autocomplete="off" />
+        </label>
+        <label class="editor-field"
+          >label
+          <input type="text" id="editor-sel-label" autocomplete="off" />
+        </label>
+        <label class="editor-field"
+          >message
+          <input type="text" id="editor-sel-message" autocomplete="off" />
+        </label>
+        <div class="editor-rect-grid">
+          <label class="editor-field"
+            >x (0–1)
+            <input type="number" id="editor-sel-x" step="0.0001" min="0" max="1" />
+          </label>
+          <label class="editor-field"
+            >y (0–1)
+            <input type="number" id="editor-sel-y" step="0.0001" min="0" max="1" />
+          </label>
+          <label class="editor-field"
+            >πλάτος w
+            <input type="number" id="editor-sel-w" step="0.0001" min="0.01" max="1" />
+          </label>
+          <label class="editor-field"
+            >ύψος h
+            <input type="number" id="editor-sel-h" step="0.0001" min="0.01" max="1" />
+          </label>
+        </div>
+        <div class="editor-row">
+          <button type="button" class="editor-btn editor-btn-primary" id="editor-sel-save">Αποθήκευση αλλαγών</button>
+          <button type="button" class="editor-btn" id="editor-sel-clear">Απόεπιλογή</button>
+        </div>
+      </div>
       <ul class="editor-hotspot-list" id="editor-list" aria-label="Κουτιά τρέχουσας σελίδας"></ul>
     </aside>
 
@@ -69,6 +108,7 @@
         <div class="page-inner" id="page-inner">
           <img class="page-img" id="page-img" alt="" decoding="async" />
           <div class="hotspot-layer" id="hotspot-layer" hidden></div>
+          <div class="edit-layer" id="edit-layer" hidden aria-hidden="true"></div>
           <div class="draw-layer" id="draw-layer" hidden></div>
         </div>
       </div>
