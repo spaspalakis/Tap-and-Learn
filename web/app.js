@@ -97,6 +97,7 @@ function hotspotBaselineSignature(hotspots) {
     h: h.h,
     label: h.label,
     message: h.message,
+    sound: h.sound ?? "",
   }));
   rows.sort((a, b) => String(a.id).localeCompare(String(b.id)));
   return JSON.stringify(rows);
@@ -170,6 +171,25 @@ function showToast(text) {
 function vibrateShort() {
   if (typeof navigator !== "undefined" && navigator.vibrate) {
     navigator.vibrate(12);
+  }
+}
+
+/** @type {HTMLAudioElement | null} */
+let activeHotspotAudio = null;
+
+/** @param {{ sound?: string }} hotspot */
+function playHotspotSound(hotspot) {
+  const src = hotspot?.sound?.trim();
+  if (!src) return;
+  try {
+    if (activeHotspotAudio) {
+      activeHotspotAudio.pause();
+      activeHotspotAudio.currentTime = 0;
+    }
+    activeHotspotAudio = new Audio(src);
+    activeHotspotAudio.play().catch(() => {});
+  } catch {
+    /* ignore */
   }
 }
 
@@ -252,6 +272,7 @@ function renderHotspots(page) {
       e.preventDefault();
       vibrateShort();
       showToast(h.message);
+      playHotspotSound(h);
       playHotspotTapEffects(btn, e);
     });
 
