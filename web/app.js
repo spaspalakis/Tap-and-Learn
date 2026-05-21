@@ -47,6 +47,8 @@ const els = {
 
 const params = new URLSearchParams(window.location.search);
 const editorMode = params.has("editor");
+/** APK στο κινητό: μόνο lesson.json από assets, όχι παλιά localStorage του browser. */
+const isNativeApp = /TapAndLearnApp/i.test(navigator.userAgent);
 
 /** @type {object | null} */
 let lessonFile = null;
@@ -84,7 +86,20 @@ function loadHotspotOverrides() {
 }
 
 function saveHotspotOverrides(obj) {
+  if (isNativeApp) return;
   localStorage.setItem(HS_STORAGE_KEY, JSON.stringify(obj));
+}
+
+function hasUnexportedOverrides() {
+  if (isNativeApp) return false;
+  const o = loadHotspotOverrides();
+  return Object.keys(o).some((k) => k !== HS_META_KEY && Array.isArray(o[k]));
+}
+
+function refreshEditorExportWarning() {
+  const el = document.getElementById("editor-pending-export");
+  if (!el) return;
+  el.hidden = !hasUnexportedOverrides();
 }
 
 /** Σταθερή υπογραφή των hotspots όπως στο αρχείο lesson.json (όχι overrides). Αν αλλάξει το αρχείο, τα overrides για τη σελίδα ακυρώνονται. */
@@ -127,6 +142,7 @@ function setPageBaselineMeta(o, pageId) {
 function mergeLessonFromFileAndStorage() {
   if (!lessonFile) return;
   lesson = deepClone(lessonFile);
+  if (isNativeApp) return;
   const o = loadHotspotOverrides();
   /** @type {Record<string, string>} */
   const meta =
@@ -465,6 +481,7 @@ function refreshCurrentPageView() {
   }
   syncSelectedPanelFromLesson();
   renderEditOverlay();
+  if (editorMode) refreshEditorExportWarning();
 }
 
 function clearHotspotEditSelection() {
@@ -740,7 +757,10 @@ function exportLessonJson() {
   a.download = "lesson.json";
   a.click();
   URL.revokeObjectURL(a.href);
-  setEditorHint("Κατέβηκε lesson.json — αντικατέστησε το web/lesson.json στο project.");
+  setEditorHint(
+    "Κατέβηκε lesson.json → αντικατάστησε το web/lesson.json στο project → npm run android:deploy"
+  );
+  refreshEditorExportWarning();
 }
 
 function bindDrawLayer() {
@@ -862,6 +882,7 @@ function initEditor() {
 
   bindDrawLayer();
   setDrawMode(false);
+  refreshEditorExportWarning();
 }
 
 async function loadLesson() {

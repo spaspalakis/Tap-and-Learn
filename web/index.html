@@ -37,7 +37,11 @@
         Άνοιξε <strong>?editor=1</strong> για αυτό το πάνελ. Με «Σχεδίαση OFF» πάτα ένα κουτί στην εικόνα
         ή τη λίστα για <strong>επεξεργασία</strong> (κείμενο + θέση/μέγεθος με αριθμούς ή σύρσιμο στη σελίδα).
         «Σχεδίαση ON» και <strong>σύρε</strong> για νέο ορθογώνιο. Αποθηκεύεται στον browser·
-        «Λήψη lesson.json» για μόνιμο αρχείο στο project.
+        «Λήψη lesson.json» → αντικατάστησε <strong>web/lesson.json</strong> → <strong>npm run android:deploy</strong> για κινητό.
+      </p>
+      <p class="editor-pending-export" id="editor-pending-export" hidden>
+        Υπάρχουν αλλαγές μόνο στον browser (όχι στο αρχείο). Για να φανούν στο κινητό: Λήψη lesson.json,
+        αντικατάστησε το web/lesson.json, μετά npm run android:deploy.
       </p>
       <div class="editor-row">
         <button type="button" class="editor-btn" id="editor-draw-toggle" aria-pressed="false">
@@ -123,6 +127,6 @@
       <span class="toast-label" id="toast-label">Πάτα μια περιοχή στην εικόνα.</span>
     </footer>
 
-    <script src="app.js" type="module"></script>
+    <script src="app.js" defer></script>
   </body>
 </html>

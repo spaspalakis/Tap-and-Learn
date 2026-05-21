@@ -1,0 +1,15 @@
+{
+  "name": "tap-and-learn",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tap and Learn — web + Android (MyApplication-style Gradle)",
+  "scripts": {
+    "android:sync": "sh scripts/sync-android-assets.sh",
+    "android:setup": "sh scripts/setup-android.sh",
+    "android:deploy": "sh scripts/android-deploy.sh",
+    "lesson:apply": "sh scripts/apply-lesson-export.sh",
+    "android:debug": "sh scripts/sync-android-assets.sh && cd android && ./gradlew assembleDebug",
+    "android:install": "sh scripts/install-apk.sh",
+    "android:open": "sh scripts/open-android-studio.sh"
+  }
+}

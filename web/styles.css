@@ -279,6 +279,21 @@ body {
   line-height: 1.4;
 }
 
+.editor-pending-export {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: #ffd66c;
+  background: rgba(255, 180, 80, 0.12);
+  border: 1px solid rgba(255, 200, 100, 0.35);
+  border-radius: 8px;
+}
+
+.editor-pending-export[hidden] {
+  display: none !important;
+}
+
 .editor-row {
   display: flex;
   flex-wrap: wrap;

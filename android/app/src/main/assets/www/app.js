@@ -1,0 +1,949 @@
+/**
+ * Tap and Learn — σελίδες εγγράφου + hotspots.
+ * ?debug=1 — ορατά κουτιά
+ * ?editor=1 — σχεδίαση νέων κουτιών, επεξεργασία (id/label/message + θέση/μέγεθος), λήψη lesson.json
+ */
+
+const HS_STORAGE_KEY = "tap-and-learn-hotspots-v2";
+/** Μετα-δεδομένα στο ίδιο αντικείμενο localStorage: υπογραφή baseline hotspots από lesson.json ανά page.id */
+const HS_META_KEY = "__baselineSig";
+/** Υπογραφή όλων των hotspots του αρχείου — αν αλλάξει το JSON, σβήνουμε overrides (λύνει κινητά με stale cache). */
+const LS_DIGEST_KEY = "tap-and-learn-lesson-digest";
+
+const els = {
+  pageImg: document.getElementById("page-img"),
+  pageInner: document.getElementById("page-inner"),
+  hotspotLayer: document.getElementById("hotspot-layer"),
+  drawLayer: document.getElementById("draw-layer"),
+  pageLabel: document.getElementById("page-label"),
+  btnPrev: document.getElementById("btn-prev"),
+  btnNext: document.getElementById("btn-next"),
+  toastLabel: document.getElementById("toast-label"),
+  editorPanel: document.getElementById("editor-panel"),
+  editorDrawToggle: document.getElementById("editor-draw-toggle"),
+  editorExport: document.getElementById("editor-export"),
+  editorResetPage: document.getElementById("editor-reset-page"),
+  editorResetAll: document.getElementById("editor-reset-all"),
+  editorList: document.getElementById("editor-list"),
+  editorHint: document.getElementById("editor-hint"),
+  editorNew: document.getElementById("editor-new"),
+  editorNewId: document.getElementById("editor-new-id"),
+  editorNewLabel: document.getElementById("editor-new-label"),
+  editorNewMessage: document.getElementById("editor-new-message"),
+  editorNewSave: document.getElementById("editor-new-save"),
+  editorNewCancel: document.getElementById("editor-new-cancel"),
+  editLayer: document.getElementById("edit-layer"),
+  editorSelected: document.getElementById("editor-selected"),
+  editorSelId: document.getElementById("editor-sel-id"),
+  editorSelLabel: document.getElementById("editor-sel-label"),
+  editorSelMessage: document.getElementById("editor-sel-message"),
+  editorSelX: document.getElementById("editor-sel-x"),
+  editorSelY: document.getElementById("editor-sel-y"),
+  editorSelW: document.getElementById("editor-sel-w"),
+  editorSelH: document.getElementById("editor-sel-h"),
+  editorSelSave: document.getElementById("editor-sel-save"),
+  editorSelClear: document.getElementById("editor-sel-clear"),
+};
+
+const params = new URLSearchParams(window.location.search);
+const editorMode = params.has("editor");
+/** APK στο κινητό: μόνο lesson.json από assets, όχι παλιά localStorage του browser. */
+const isNativeApp = /TapAndLearnApp/i.test(navigator.userAgent);
+
+/** @type {object | null} */
+let lessonFile = null;
+/** @type {object} */
+let lesson = { version: 1, title: "", pages: [] };
+let pageIndex = 0;
+
+let drawMode = false;
+/** @type {{ x: number, y: number, w: number, h: number } | null} */
+let pendingRect = null;
+let drawPointerId = null;
+/** @type {{ nx: number, ny: number } | null} */
+let drawStart = null;
+/** @type {HTMLDivElement | null} */
+let drawPreviewEl = null;
+
+/** @type {number | null} */
+let selectedHotspotIndex = null;
+
+/** @type {{ kind: string; handle: string; startPtr: { nx: number; ny: number }; startRect: { x: number; y: number; w: number; h: number }; previewRect: { x: number; y: number; w: number; h: number }; pointerId: number; captureEl: Element } | null} */
+let activeEditDrag = null;
+
+const MIN_HRECT = 0.012;
+
+function deepClone(obj) {
+  return JSON.parse(JSON.stringify(obj));
+}
+
+function loadHotspotOverrides() {
+  try {
+    return JSON.parse(localStorage.getItem(HS_STORAGE_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+
+function saveHotspotOverrides(obj) {
+  if (isNativeApp) return;
+  localStorage.setItem(HS_STORAGE_KEY, JSON.stringify(obj));
+}
+
+function hasUnexportedOverrides() {
+  if (isNativeApp) return false;
+  const o = loadHotspotOverrides();
+  return Object.keys(o).some((k) => k !== HS_META_KEY && Array.isArray(o[k]));
+}
+
+function refreshEditorExportWarning() {
+  const el = document.getElementById("editor-pending-export");
+  if (!el) return;
+  el.hidden = !hasUnexportedOverrides();
+}
+
+/** Σταθερή υπογραφή των hotspots όπως στο αρχείο lesson.json (όχι overrides). Αν αλλάξει το αρχείο, τα overrides για τη σελίδα ακυρώνονται. */
+function hotspotBaselineSignature(hotspots) {
+  const rows = (hotspots || []).map((h) => ({
+    id: h.id,
+    x: h.x,
+    y: h.y,
+    w: h.w,
+    h: h.h,
+    label: h.label,
+    message: h.message,
+    sound: h.sound ?? "",
+  }));
+  rows.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  return JSON.stringify(rows);
+}
+
+/** Σταθερή υπογραφή όλων των σελίδων/hotspots όπως στο τρέχον lesson.json (μόνο για σύγκριση digest). */
+function digestLessonHotspots(lf) {
+  if (!lf?.pages) return "";
+  return lf.pages
+    .map((p) => {
+      const hs = [...(p.hotspots || [])].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      return `${p.id}:${JSON.stringify(hs)}`;
+    })
+    .join("|");
+}
+
+/** @param {Record<string, unknown>} o @param {string} pageId */
+function setPageBaselineMeta(o, pageId) {
+  if (!lessonFile) return;
+  if (!o[HS_META_KEY] || typeof o[HS_META_KEY] !== "object") o[HS_META_KEY] = {};
+  const fp = lessonFile.pages.find((x) => x.id === pageId);
+  /** @type {Record<string, string>} */
+  const meta = /** @type {Record<string, string>} */ (o[HS_META_KEY]);
+  meta[pageId] = hotspotBaselineSignature(fp?.hotspots || []);
+}
+
+function mergeLessonFromFileAndStorage() {
+  if (!lessonFile) return;
+  lesson = deepClone(lessonFile);
+  if (isNativeApp) return;
+  const o = loadHotspotOverrides();
+  /** @type {Record<string, string>} */
+  const meta =
+    o[HS_META_KEY] && typeof o[HS_META_KEY] === "object"
+      ? { .../** @type {Record<string, string>} */ (o[HS_META_KEY]) }
+      : {};
+  let dirty = false;
+
+  for (const p of lesson.pages) {
+    const fp = lessonFile.pages.find((x) => x.id === p.id);
+    const sig = hotspotBaselineSignature(fp?.hotspots || []);
+    if (Array.isArray(o[p.id])) {
+      if (meta[p.id] !== sig) {
+        delete o[p.id];
+        delete meta[p.id];
+        dirty = true;
+      } else {
+        p.hotspots = deepClone(o[p.id]);
+      }
+    }
+  }
+  for (const key of Object.keys(meta)) {
+    if (key === HS_META_KEY) continue;
+    if (!lesson.pages.some((pg) => pg.id === key)) {
+      delete meta[key];
+      dirty = true;
+    }
+  }
+  o[HS_META_KEY] = meta;
+  if (dirty) saveHotspotOverrides(o);
+}
+
+function getFileHotspotsForPageId(pageId) {
+  const p = lessonFile?.pages?.find((x) => x.id === pageId);
+  return p ? deepClone(p.hotspots) : [];
+}
+
+function showToast(text) {
+  els.toastLabel.textContent = text;
+}
+
+function vibrateShort() {
+  if (typeof navigator !== "undefined" && navigator.vibrate) {
+    navigator.vibrate(12);
+  }
+}
+
+/** @type {HTMLAudioElement | null} */
+let activeHotspotAudio = null;
+
+/** @param {{ sound?: string }} hotspot */
+function playHotspotSound(hotspot) {
+  const src = hotspot?.sound?.trim();
+  if (!src) return;
+  try {
+    if (activeHotspotAudio) {
+      activeHotspotAudio.pause();
+      activeHotspotAudio.currentTime = 0;
+    }
+    activeHotspotAudio = new Audio(src);
+    activeHotspotAudio.play().catch(() => {});
+  } catch {
+    /* ignore */
+  }
+}
+
+function normFromClient(clientX, clientY) {
+  const r = els.pageInner.getBoundingClientRect();
+  const nx = (clientX - r.left) / r.width;
+  const ny = (clientY - r.top) / r.height;
+  return {
+    nx: Math.min(1, Math.max(0, nx)),
+    ny: Math.min(1, Math.max(0, ny)),
+  };
+}
+
+function rectFromTwoPoints(a, b) {
+  const x = Math.min(a.nx, b.nx);
+  const y = Math.min(a.ny, b.ny);
+  const w = Math.abs(b.nx - a.nx);
+  const h = Math.abs(b.ny - a.ny);
+  return { x, y, w, h };
+}
+
+function prefersReducedMotion() {
+  return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+}
+
+/** @param {HTMLElement} btn */
+function spawnHotspotRipple(btn, ev) {
+  const rect = btn.getBoundingClientRect();
+  const x = Number.isFinite(ev.clientX) ? ev.clientX - rect.left : rect.width / 2;
+  const y = Number.isFinite(ev.clientY) ? ev.clientY - rect.top : rect.height / 2;
+  const el = document.createElement("span");
+  el.className = "hotspot-ripple";
+  el.style.left = `${Math.max(0, Math.min(rect.width, x))}px`;
+  el.style.top = `${Math.max(0, Math.min(rect.height, y))}px`;
+  btn.appendChild(el);
+  el.addEventListener("animationend", () => el.remove(), { once: true });
+}
+
+/** @param {HTMLElement} btn @param {MouseEvent | PointerEvent} ev */
+function playHotspotTapEffects(btn, ev) {
+  btn.classList.remove("is-tap-pop");
+  requestAnimationFrame(() => {
+    btn.classList.add("is-tap-pop");
+  });
+  const onAnimEnd = (/** @type {AnimationEvent} */ e) => {
+    if (e.animationName !== "hotspot-tap-celebrate" && e.animationName !== "hotspot-tap-accessible") return;
+    btn.removeEventListener("animationend", onAnimEnd);
+    btn.classList.remove("is-tap-pop");
+  };
+  btn.addEventListener("animationend", onAnimEnd);
+
+  if (!prefersReducedMotion()) {
+    spawnHotspotRipple(btn, ev);
+  }
+}
+
+function renderHotspots(page) {
+  els.hotspotLayer.replaceChildren();
+  els.hotspotLayer.hidden = false;
+
+  page.hotspots.forEach((h, index) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "hotspot";
+    btn.style.left = `${h.x * 100}%`;
+    btn.style.top = `${h.y * 100}%`;
+    btn.style.width = `${h.w * 100}%`;
+    btn.style.height = `${h.h * 100}%`;
+    btn.title = h.label;
+    btn.setAttribute("aria-label", h.label);
+
+    btn.addEventListener("click", (e) => {
+      if (drawMode) return;
+      if (editorMode) {
+        e.preventDefault();
+        e.stopPropagation();
+        selectHotspotForEdit(index);
+        return;
+      }
+      e.preventDefault();
+      vibrateShort();
+      showToast(h.message);
+      playHotspotSound(h);
+      playHotspotTapEffects(btn, e);
+    });
+
+    els.hotspotLayer.appendChild(btn);
+  });
+}
+
+function updatePager() {
+  const n = lesson.pages.length;
+  els.btnPrev.disabled = pageIndex <= 0;
+  els.btnNext.disabled = pageIndex >= n - 1;
+  const p = lesson.pages[pageIndex];
+  els.pageLabel.textContent = p ? `${pageIndex + 1} / ${n} — ${p.title}` : "—";
+}
+
+function clearDrawPreview() {
+  if (drawPreviewEl?.parentNode) drawPreviewEl.remove();
+  drawPreviewEl = null;
+}
+
+function updateDrawPreview(a, b) {
+  const { x, y, w, h } = rectFromTwoPoints(a, b);
+  if (!drawPreviewEl) {
+    drawPreviewEl = document.createElement("div");
+    drawPreviewEl.className = "draw-preview";
+    els.drawLayer.appendChild(drawPreviewEl);
+  }
+  drawPreviewEl.style.left = `${x * 100}%`;
+  drawPreviewEl.style.top = `${y * 100}%`;
+  drawPreviewEl.style.width = `${w * 100}%`;
+  drawPreviewEl.style.height = `${h * 100}%`;
+}
+
+function setDrawMode(on) {
+  drawMode = on;
+  els.pageInner.classList.toggle("is-draw-mode", on);
+  els.editorDrawToggle.textContent = on ? "Σχεδίαση: ON" : "Σχεδίαση: OFF";
+  els.editorDrawToggle.setAttribute("aria-pressed", on ? "true" : "false");
+  els.drawLayer.hidden = !on;
+  if (!on) {
+    clearDrawPreview();
+    drawStart = null;
+    drawPointerId = null;
+    pendingRect = null;
+    els.editorNew.hidden = true;
+    renderEditOverlay();
+  } else {
+    if (els.editLayer) {
+      els.editLayer.replaceChildren();
+      els.editLayer.hidden = true;
+      els.editLayer.setAttribute("aria-hidden", "true");
+    }
+  }
+  setEditorHint(
+    on
+      ? "Σύρε πάνω στη σελίδα για νέο κουτί."
+      : "Πάτα κουτί στην εικόνα ή στη λίστα· σύρε εσωτερικά ή τις λαβές για θέση/μέγεθος."
+  );
+}
+
+function setEditorHint(t) {
+  els.editorHint.textContent = t;
+}
+
+function openNewHotspotForm(rect) {
+  pendingRect = rect;
+  const id = `hotspot-${Date.now()}`;
+  els.editorNewId.value = id;
+  els.editorNewLabel.value = "";
+  els.editorNewMessage.value = "Μήνυμα όταν πατηθεί.";
+  els.editorNew.hidden = false;
+  els.editorNewLabel.focus();
+}
+
+function appendHotspotToStorage(pageId, hotspot) {
+  const o = loadHotspotOverrides();
+  if (!o[pageId]) o[pageId] = deepClone(getFileHotspotsForPageId(pageId));
+  o[pageId].push(hotspot);
+  setPageBaselineMeta(o, pageId);
+  saveHotspotOverrides(o);
+  mergeLessonFromFileAndStorage();
+}
+
+function deleteHotspotAt(pageId, index) {
+  const curPid = lesson.pages[pageIndex]?.id;
+  if (pageId === curPid) {
+    if (selectedHotspotIndex === index) selectedHotspotIndex = null;
+    else if (selectedHotspotIndex != null && index < selectedHotspotIndex) selectedHotspotIndex--;
+  }
+  const o = loadHotspotOverrides();
+  const base = getFileHotspotsForPageId(pageId);
+  const list = [...(o[pageId] ?? deepClone(base))];
+  if (index < 0 || index >= list.length) return;
+  list.splice(index, 1);
+  if (list.length === 0) {
+    delete o[pageId];
+    if (o[HS_META_KEY] && typeof o[HS_META_KEY] === "object") {
+      delete /** @type {Record<string, string>} */ (o[HS_META_KEY])[pageId];
+    }
+  } else {
+    o[pageId] = list;
+    setPageBaselineMeta(o, pageId);
+  }
+  saveHotspotOverrides(o);
+  mergeLessonFromFileAndStorage();
+}
+
+function resetHotspotsPage(pageId) {
+  const o = loadHotspotOverrides();
+  delete o[pageId];
+  if (o[HS_META_KEY] && typeof o[HS_META_KEY] === "object") {
+    delete /** @type {Record<string, string>} */ (o[HS_META_KEY])[pageId];
+  }
+  saveHotspotOverrides(o);
+  mergeLessonFromFileAndStorage();
+}
+
+function resetHotspotsAll() {
+  localStorage.removeItem(HS_STORAGE_KEY);
+  mergeLessonFromFileAndStorage();
+}
+
+function clampNormRect(r) {
+  let { x, y, w, h } = r;
+  w = Math.max(MIN_HRECT, w);
+  h = Math.max(MIN_HRECT, h);
+  x = Math.max(0, Math.min(x, 1 - w));
+  y = Math.max(0, Math.min(y, 1 - h));
+  w = Math.min(w, 1 - x);
+  h = Math.min(h, 1 - y);
+  return { x, y, w, h };
+}
+
+/** @param {string} handle n|s|e|w|nw|ne|sw|se|move */
+function applyHandleDelta(handle, rect, dnx, dny) {
+  const { x, y, w, h } = rect;
+  switch (handle) {
+    case "move":
+      return clampNormRect({ x: x + dnx, y: y + dny, w, h });
+    case "e":
+      return clampNormRect({ x, y, w: w + dnx, h });
+    case "w":
+      return clampNormRect({ x: x + dnx, y, w: w - dnx, h });
+    case "s":
+      return clampNormRect({ x, y, w, h: h + dny });
+    case "n":
+      return clampNormRect({ x, y: y + dny, w, h: h - dny });
+    case "se":
+      return clampNormRect({ x, y, w: w + dnx, h: h + dny });
+    case "nw":
+      return clampNormRect({ x: x + dnx, y: y + dny, w: w - dnx, h: h - dny });
+    case "ne":
+      return clampNormRect({ x, y: y + dny, w: w + dnx, h: h - dny });
+    case "sw":
+      return clampNormRect({ x: x + dnx, y, w: w - dnx, h: h + dny });
+    default:
+      return clampNormRect({ ...rect });
+  }
+}
+
+function replaceHotspotAt(pageId, index, hotspot) {
+  const o = loadHotspotOverrides();
+  const base = getFileHotspotsForPageId(pageId);
+  const list = [...(o[pageId] ?? deepClone(base))];
+  if (index < 0 || index >= list.length) return;
+  list[index] = hotspot;
+  o[pageId] = list;
+  setPageBaselineMeta(o, pageId);
+  saveHotspotOverrides(o);
+  mergeLessonFromFileAndStorage();
+}
+
+function refreshCurrentPageView() {
+  const cur = lesson.pages[pageIndex];
+  if (!cur) return;
+  renderHotspots(cur);
+  refreshEditorList();
+  if (selectedHotspotIndex == null) {
+    if (els.editLayer) {
+      els.editLayer.replaceChildren();
+      els.editLayer.hidden = true;
+      els.editLayer.setAttribute("aria-hidden", "true");
+    }
+    if (els.editorSelected) els.editorSelected.hidden = true;
+    return;
+  }
+  if (selectedHotspotIndex >= cur.hotspots.length) {
+    clearHotspotEditSelection();
+    return;
+  }
+  syncSelectedPanelFromLesson();
+  renderEditOverlay();
+  if (editorMode) refreshEditorExportWarning();
+}
+
+function clearHotspotEditSelection() {
+  if (activeEditDrag?.captureEl) {
+    try {
+      activeEditDrag.captureEl.releasePointerCapture(activeEditDrag.pointerId);
+    } catch {
+      /* ignore */
+    }
+  }
+  selectedHotspotIndex = null;
+  activeEditDrag = null;
+  window.removeEventListener("pointermove", onEditDragMove);
+  window.removeEventListener("pointerup", onEditDragEnd);
+  window.removeEventListener("pointercancel", onEditDragEnd);
+  if (els.editLayer) {
+    els.editLayer.replaceChildren();
+    els.editLayer.hidden = true;
+    els.editLayer.setAttribute("aria-hidden", "true");
+  }
+  if (els.editorSelected) els.editorSelected.hidden = true;
+}
+
+function syncSelectedPanelFromLesson() {
+  const page = lesson.pages[pageIndex];
+  const h = page?.hotspots?.[selectedHotspotIndex ?? -1];
+  if (!h || !els.editorSelected) return;
+  els.editorSelId.value = h.id;
+  els.editorSelLabel.value = h.label ?? "";
+  els.editorSelMessage.value = h.message ?? "";
+  els.editorSelX.value = String(round4n(h.x));
+  els.editorSelY.value = String(round4n(h.y));
+  els.editorSelW.value = String(round4n(h.w));
+  els.editorSelH.value = String(round4n(h.h));
+}
+
+function round4n(n) {
+  return Math.round(n * 10000) / 10000;
+}
+
+function selectHotspotForEdit(index) {
+  const page = lesson.pages[pageIndex];
+  if (!page || index < 0 || index >= page.hotspots.length) return;
+  selectedHotspotIndex = index;
+  pendingRect = null;
+  els.editorNew.hidden = true;
+  els.editorSelected.hidden = false;
+  syncSelectedPanelFromLesson();
+  renderEditOverlay();
+  refreshEditorList();
+}
+
+function positionEditFrame(frameEl, r) {
+  frameEl.style.left = `${r.x * 100}%`;
+  frameEl.style.top = `${r.y * 100}%`;
+  frameEl.style.width = `${r.w * 100}%`;
+  frameEl.style.height = `${r.h * 100}%`;
+}
+
+function renderEditOverlay() {
+  if (!editorMode || !els.editLayer) return;
+  if (drawMode || selectedHotspotIndex == null) {
+    els.editLayer.replaceChildren();
+    els.editLayer.hidden = true;
+    els.editLayer.setAttribute("aria-hidden", "true");
+    return;
+  }
+  const page = lesson.pages[pageIndex];
+  const h = page?.hotspots?.[selectedHotspotIndex];
+  if (!h) {
+    clearHotspotEditSelection();
+    return;
+  }
+  const r = { x: h.x, y: h.y, w: h.w, h: h.h };
+
+  els.editLayer.replaceChildren();
+  els.editLayer.hidden = false;
+  els.editLayer.removeAttribute("aria-hidden");
+
+  const backdrop = document.createElement("div");
+  backdrop.className = "edit-backdrop";
+  backdrop.addEventListener("pointerdown", (e) => {
+    if (e.target === backdrop) clearHotspotEditSelection();
+  });
+
+  const frame = document.createElement("div");
+  frame.className = "edit-frame";
+  positionEditFrame(frame, r);
+
+  const move = document.createElement("div");
+  move.className = "edit-frame-move";
+  move.tabIndex = -1;
+  move.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const hh = lesson.pages[pageIndex]?.hotspots?.[selectedHotspotIndex ?? -1];
+    if (!hh) return;
+    beginEditDrag("move", "move", e, { x: hh.x, y: hh.y, w: hh.w, h: hh.h });
+  });
+
+  const handles = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+  for (const hd of handles) {
+    const he = document.createElement("div");
+    he.className = "edit-handle";
+    he.dataset.h = hd;
+    he.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      const hh = lesson.pages[pageIndex]?.hotspots?.[selectedHotspotIndex ?? -1];
+      if (!hh) return;
+      beginEditDrag("resize", hd, e, { x: hh.x, y: hh.y, w: hh.w, h: hh.h });
+    });
+    frame.appendChild(he);
+  }
+
+  frame.appendChild(move);
+  els.editLayer.appendChild(backdrop);
+  els.editLayer.appendChild(frame);
+}
+
+function beginEditDrag(kind, handle, e, rectFromLesson) {
+  const startPtr = normFromClient(e.clientX, e.clientY);
+  const startRect = { ...rectFromLesson };
+  const captureEl = e.currentTarget;
+  activeEditDrag = {
+    kind,
+    handle,
+    startPtr,
+    startRect,
+    previewRect: { ...startRect },
+    pointerId: e.pointerId,
+    captureEl,
+  };
+  window.addEventListener("pointermove", onEditDragMove);
+  window.addEventListener("pointerup", onEditDragEnd);
+  window.addEventListener("pointercancel", onEditDragEnd);
+  try {
+    captureEl.setPointerCapture(e.pointerId);
+  } catch {
+    /* ignore */
+  }
+}
+
+function onEditDragMove(e) {
+  if (!activeEditDrag) return;
+  const cur = normFromClient(e.clientX, e.clientY);
+  const dnx = cur.nx - activeEditDrag.startPtr.nx;
+  const dny = cur.ny - activeEditDrag.startPtr.ny;
+  const next =
+    activeEditDrag.kind === "move"
+      ? applyHandleDelta("move", activeEditDrag.startRect, dnx, dny)
+      : applyHandleDelta(activeEditDrag.handle, activeEditDrag.startRect, dnx, dny);
+  activeEditDrag.previewRect = next;
+  const frame = els.editLayer?.querySelector(".edit-frame");
+  if (frame) positionEditFrame(frame, next);
+}
+
+function onEditDragEnd(e) {
+  const drag = activeEditDrag;
+  if (!drag) return;
+  const idx = selectedHotspotIndex;
+  const fin = drag.previewRect;
+  window.removeEventListener("pointermove", onEditDragMove);
+  window.removeEventListener("pointerup", onEditDragEnd);
+  window.removeEventListener("pointercancel", onEditDragEnd);
+  try {
+    drag.captureEl.releasePointerCapture(drag.pointerId);
+  } catch {
+    /* ignore */
+  }
+  activeEditDrag = null;
+  if (idx == null || fin == null) return;
+  const page = lesson.pages[pageIndex];
+  const prev = page?.hotspots?.[idx];
+  if (!prev) return;
+  const merged = { ...prev, ...fin };
+  replaceHotspotAt(page.id, idx, merged);
+  refreshCurrentPageView();
+  setEditorHint("Θέση/μέγεθος ενημερώθηκαν (localStorage).");
+}
+
+function readHotspotFromSelectedForm() {
+  const page = lesson.pages[pageIndex];
+  const prev = page?.hotspots?.[selectedHotspotIndex ?? -1];
+  if (!prev) return null;
+  const id = els.editorSelId.value.trim() || prev.id;
+  const label = els.editorSelLabel.value.trim() || id;
+  const message = els.editorSelMessage.value.trim() || "…";
+  const x = Number(els.editorSelX.value);
+  const y = Number(els.editorSelY.value);
+  const w = Number(els.editorSelW.value);
+  const h = Number(els.editorSelH.value);
+  if (![x, y, w, h].every((n) => Number.isFinite(n))) return null;
+  const geom = clampNormRect({ x, y, w, h });
+  return { id, label, message, ...geom };
+}
+
+function refreshEditorList() {
+  els.editorList.replaceChildren();
+  if (!editorMode) return;
+  const page = lesson.pages[pageIndex];
+  if (!page) return;
+
+  page.hotspots.forEach((h, index) => {
+    const li = document.createElement("li");
+    li.className = "editor-hotspot-item";
+    if (index === selectedHotspotIndex) li.classList.add("is-selected");
+    li.addEventListener("click", (e) => {
+      if (e.target.closest(".editor-hotspot-del")) return;
+      selectHotspotForEdit(index);
+    });
+    const meta = document.createElement("div");
+    meta.innerHTML = `<strong>${escapeHtml(h.label || h.id)}</strong><br /><span class="editor-hotspot-meta">${escapeHtml(h.id)} · x=${round4(h.x)} y=${round4(h.y)} w=${round4(h.w)} h=${round4(h.h)}</span>`;
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "editor-hotspot-del";
+    del.textContent = "Διαγραφή";
+    del.addEventListener("click", (e) => {
+      e.stopPropagation();
+      deleteHotspotAt(page.id, index);
+      refreshCurrentPageView();
+      setEditorHint("Διαγράφηκε.");
+    });
+    li.appendChild(meta);
+    li.appendChild(del);
+    els.editorList.appendChild(li);
+  });
+}
+
+function escapeHtml(s) {
+  return String(s)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function round4(n) {
+  return (Math.round(n * 10000) / 10000).toFixed(4);
+}
+
+function showPage(i) {
+  const target = Math.max(0, Math.min(i, lesson.pages.length - 1));
+  if (target !== pageIndex) clearHotspotEditSelection();
+  pageIndex = target;
+  const page = lesson.pages[pageIndex];
+  if (!page) return;
+
+  const pageId = page.id;
+  els.pageImg.alt = page.title;
+
+  const applyWhenReady = () => {
+    if (lesson.pages[pageIndex]?.id !== pageId) return;
+    const cur = lesson.pages[pageIndex];
+    renderHotspots(cur);
+    refreshEditorList();
+  };
+
+  els.pageImg.onload = applyWhenReady;
+  els.pageImg.src = page.image;
+  if (els.pageImg.complete) applyWhenReady();
+
+  updatePager();
+  clearDrawPreview();
+  if (!editorMode) showToast("Πάτα μια περιοχή στην εικόνα.");
+}
+
+function exportLessonJson() {
+  mergeLessonFromFileAndStorage();
+  const blob = new Blob([JSON.stringify(lesson, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "lesson.json";
+  a.click();
+  URL.revokeObjectURL(a.href);
+  setEditorHint(
+    "Κατέβηκε lesson.json → αντικατάστησε το web/lesson.json στο project → npm run android:deploy"
+  );
+  refreshEditorExportWarning();
+}
+
+function bindDrawLayer() {
+  els.drawLayer.addEventListener("pointerdown", (e) => {
+    if (!drawMode || e.button !== 0) return;
+    e.preventDefault();
+    drawPointerId = e.pointerId;
+    drawStart = normFromClient(e.clientX, e.clientY);
+    try {
+      els.drawLayer.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+  });
+
+  els.drawLayer.addEventListener("pointermove", (e) => {
+    if (!drawMode || e.pointerId !== drawPointerId || !drawStart) return;
+    const cur = normFromClient(e.clientX, e.clientY);
+    updateDrawPreview(drawStart, cur);
+  });
+
+  const finishDraw = (e) => {
+    if (e.pointerId !== drawPointerId || !drawStart) return;
+    const cur = normFromClient(e.clientX, e.clientY);
+    const r = rectFromTwoPoints(drawStart, cur);
+    drawStart = null;
+    drawPointerId = null;
+    try {
+      els.drawLayer.releasePointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    clearDrawPreview();
+    const minW = 0.012;
+    const minH = 0.012;
+    if (r.w < minW || r.h < minH) {
+      setEditorHint("Πολύ μικρό κουτί — δοκίμασε μεγαλύτερο σύρσιμο.");
+      return;
+    }
+    openNewHotspotForm(r);
+    setEditorHint("Συμπλήρωσε id / label / message και αποθήκευση.");
+  };
+
+  els.drawLayer.addEventListener("pointerup", finishDraw);
+  els.drawLayer.addEventListener("pointercancel", finishDraw);
+}
+
+function initEditor() {
+  els.editorPanel.hidden = false;
+  document.body.classList.add("debug-hotspots");
+
+  els.editorDrawToggle.addEventListener("click", () => setDrawMode(!drawMode));
+
+  els.editorExport.addEventListener("click", () => exportLessonJson());
+
+  els.editorResetPage.addEventListener("click", () => {
+    const pid = lesson.pages[pageIndex]?.id;
+    if (!pid) return;
+    clearHotspotEditSelection();
+    resetHotspotsPage(pid);
+    showPage(pageIndex);
+    setEditorHint("Επαναφορά σελίδας από το lesson.json του project.");
+  });
+
+  els.editorResetAll.addEventListener("click", () => {
+    clearHotspotEditSelection();
+    resetHotspotsAll();
+    showPage(pageIndex);
+    setEditorHint("Όλα τα overrides διαγράφηκαν.");
+  });
+
+  els.editorNewCancel.addEventListener("click", () => {
+    pendingRect = null;
+    els.editorNew.hidden = true;
+    setEditorHint("");
+  });
+
+  els.editorNewSave.addEventListener("click", () => {
+    if (!pendingRect) return;
+    const page = lesson.pages[pageIndex];
+    if (!page) return;
+    const id = els.editorNewId.value.trim() || `hotspot-${Date.now()}`;
+    const label = els.editorNewLabel.value.trim() || id;
+    const message = els.editorNewMessage.value.trim() || "…";
+    const hotspot = {
+      id,
+      label,
+      message,
+      x: pendingRect.x,
+      y: pendingRect.y,
+      w: pendingRect.w,
+      h: pendingRect.h,
+    };
+    appendHotspotToStorage(page.id, hotspot);
+    pendingRect = null;
+    els.editorNew.hidden = true;
+    refreshCurrentPageView();
+    setEditorHint("Αποθηκεύτηκε στον browser (localStorage). Κάνε «Λήψη lesson.json» για μόνιμο αρχείο.");
+  });
+
+  els.editorSelSave.addEventListener("click", () => {
+    const page = lesson.pages[pageIndex];
+    if (!page || selectedHotspotIndex == null) return;
+    const next = readHotspotFromSelectedForm();
+    if (!next) {
+      setEditorHint("Έλεγξε τα νούμερα x, y, w, h (έγκυροι αριθμοί 0–1).");
+      return;
+    }
+    replaceHotspotAt(page.id, selectedHotspotIndex, next);
+    refreshCurrentPageView();
+    setEditorHint("Αποθηκεύτηκε (localStorage).");
+  });
+
+  els.editorSelClear.addEventListener("click", () => {
+    clearHotspotEditSelection();
+    refreshEditorList();
+    setEditorHint("");
+  });
+
+  bindDrawLayer();
+  setDrawMode(false);
+  refreshEditorExportWarning();
+}
+
+async function loadLesson() {
+  const q = new URLSearchParams(window.location.search);
+  if (q.has("clearLs")) {
+    localStorage.removeItem(HS_STORAGE_KEY);
+    localStorage.removeItem(LS_DIGEST_KEY);
+    q.delete("clearLs");
+    const qs = q.toString();
+    window.location.replace(`${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`);
+    return;
+  }
+
+  const url = `lesson.json?cb=${Date.now()}`;
+  const res = await fetch(url, {
+    cache: "no-store",
+    headers: {
+      "Cache-Control": "no-cache",
+      Pragma: "no-cache",
+    },
+  });
+  if (!res.ok) throw new Error(`lesson.json: ${res.status}`);
+  lessonFile = await res.json();
+  if (!lessonFile.pages?.length) throw new Error("Άδειο lesson.pages");
+
+  const digest = digestLessonHotspots(lessonFile);
+  const prevDigest = localStorage.getItem(LS_DIGEST_KEY);
+  if (prevDigest !== null && prevDigest !== digest) {
+    localStorage.removeItem(HS_STORAGE_KEY);
+  }
+  localStorage.setItem(LS_DIGEST_KEY, digest);
+
+  mergeLessonFromFileAndStorage();
+  showPage(0);
+  if (editorMode) initEditor();
+}
+
+els.btnPrev.addEventListener("click", () => showPage(pageIndex - 1));
+els.btnNext.addEventListener("click", () => showPage(pageIndex + 1));
+
+window.addEventListener("keydown", (e) => {
+  if (editorMode) {
+    if (e.key === "Escape") {
+      clearHotspotEditSelection();
+      refreshEditorList();
+      return;
+    }
+    const t = document.activeElement;
+    if (t && (t.closest("#editor-selected") || t.closest("#editor-new"))) {
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") return;
+    }
+  }
+  if (e.key === "ArrowLeft") showPage(pageIndex - 1);
+  if (e.key === "ArrowRight") showPage(pageIndex + 1);
+});
+
+if (params.has("debug")) {
+  document.body.classList.add("debug-hotspots");
+}
+
+loadLesson().catch((err) => {
+  console.error(err);
+  showToast(`Σφάλμα φόρτωσης: ${err.message}`);
+});

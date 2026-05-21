@@ -6,3 +6,17 @@ __pycache__/
 *.pyc
 .env
 .env.*
+
+# Node (προαιρετικά scripts)
+node_modules/
+local.properties
+
+# Android
+android/.gradle/
+android/.idea/
+android/local.properties
+android/**/build/
+android/captures/
+android/keystore.properties
+*.keystore
+!android/keystore.properties.example

@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="el">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#1a1a2e" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <title>Tap and Learn</title>
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icon.svg" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="top-bar">
+      <h1 class="brand">Tap and Learn</h1>
+      <p class="subtitle">
+        Φάση 1 — διαδραστικό υλικό ·
+        <a class="inline-link" href="?editor=1">Χειροκίνητα κουτιά</a>
+      </p>
+    </header>
+
+    <nav class="pager" aria-label="Σελίδες">
+      <button type="button" class="pager-btn" id="btn-prev" aria-label="Προηγούμενη">←</button>
+      <span class="pager-label" id="page-label">—</span>
+      <button type="button" class="pager-btn" id="btn-next" aria-label="Επόμενη">→</button>
+    </nav>
+
+    <aside class="editor-panel" id="editor-panel" hidden>
+      <div class="editor-panel-head">
+        <h2 class="editor-title">Επεξεργαστής κουτιών (hotspots)</h2>
+        <a class="editor-exit" href="./">Έξοδος</a>
+      </div>
+      <p class="editor-help">
+        Άνοιξε <strong>?editor=1</strong> για αυτό το πάνελ. Με «Σχεδίαση OFF» πάτα ένα κουτί στην εικόνα
+        ή τη λίστα για <strong>επεξεργασία</strong> (κείμενο + θέση/μέγεθος με αριθμούς ή σύρσιμο στη σελίδα).
+        «Σχεδίαση ON» και <strong>σύρε</strong> για νέο ορθογώνιο. Αποθηκεύεται στον browser·
+        «Λήψη lesson.json» → αντικατάστησε <strong>web/lesson.json</strong> → <strong>npm run android:deploy</strong> για κινητό.
+      </p>
+      <p class="editor-pending-export" id="editor-pending-export" hidden>
+        Υπάρχουν αλλαγές μόνο στον browser (όχι στο αρχείο). Για να φανούν στο κινητό: Λήψη lesson.json,
+        αντικατάστησε το web/lesson.json, μετά npm run android:deploy.
+      </p>
+      <div class="editor-row">
+        <button type="button" class="editor-btn" id="editor-draw-toggle" aria-pressed="false">
+          Σχεδίαση: OFF
+        </button>
+        <button type="button" class="editor-btn editor-btn-primary" id="editor-export">Λήψη lesson.json</button>
+        <button type="button" class="editor-btn" id="editor-reset-page">Επαναφορά σελίδας</button>
+        <button type="button" class="editor-btn" id="editor-reset-all">Επαναφορά όλων</button>
+      </div>
+      <div class="editor-new" id="editor-new" hidden>
+        <p class="editor-new-title">Νέο κουτί — συμπλήρωσε και πάτα Αποθήκευση</p>
+        <label class="editor-field"
+          >id
+          <input type="text" id="editor-new-id" autocomplete="off" />
+        </label>
+        <label class="editor-field"
+          >label
+          <input type="text" id="editor-new-label" autocomplete="off" />
+        </label>
+        <label class="editor-field"
+          >message
+          <input type="text" id="editor-new-message" autocomplete="off" />
+        </label>
+        <div class="editor-row">
+          <button type="button" class="editor-btn editor-btn-primary" id="editor-new-save">Αποθήκευση κουτιού</button>
+          <button type="button" class="editor-btn" id="editor-new-cancel">Ακύρωση</button>
+        </div>
+      </div>
+      <p class="editor-hint" id="editor-hint"></p>
+      <div class="editor-selected" id="editor-selected" hidden>
+        <p class="editor-selected-title">Επιλεγμένο κουτί</p>
+        <p class="editor-selected-hint">Σύρε το εσωτερικό για μετακίνηση· τις λαβές για αλλαγή μεγέθους.</p>
+        <label class="editor-field"
+          >id
+          <input type="text" id="editor-sel-id" autocomplete="off" />
+        </label>
+        <label class="editor-field"
+          >label
+          <input type="text" id="editor-sel-label" autocomplete="off" />
+        </label>
+        <label class="editor-field"
+          >message
+          <input type="text" id="editor-sel-message" autocomplete="off" />
+        </label>
+        <div class="editor-rect-grid">
+          <label class="editor-field"
+            >x (0–1)
+            <input type="number" id="editor-sel-x" step="0.0001" min="0" max="1" />
+          </label>
+          <label class="editor-field"
+            >y (0–1)
+            <input type="number" id="editor-sel-y" step="0.0001" min="0" max="1" />
+          </label>
+          <label class="editor-field"
+            >πλάτος w
+            <input type="number" id="editor-sel-w" step="0.0001" min="0.01" max="1" />
+          </label>
+          <label class="editor-field"
+            >ύψος h
+            <input type="number" id="editor-sel-h" step="0.0001" min="0.01" max="1" />
+          </label>
+        </div>
+        <div class="editor-row">
+          <button type="button" class="editor-btn editor-btn-primary" id="editor-sel-save">Αποθήκευση αλλαγών</button>
+          <button type="button" class="editor-btn" id="editor-sel-clear">Απόεπιλογή</button>
+        </div>
+      </div>
+      <ul class="editor-hotspot-list" id="editor-list" aria-label="Κουτιά τρέχουσας σελίδας"></ul>
+    </aside>
+
+    <main class="stage">
+      <div class="page-frame" id="page-frame">
+        <div class="page-inner" id="page-inner">
+          <img class="page-img" id="page-img" alt="" decoding="async" />
+          <div class="hotspot-layer" id="hotspot-layer" hidden></div>
+          <div class="edit-layer" id="edit-layer" hidden aria-hidden="true"></div>
+          <div class="draw-layer" id="draw-layer" hidden></div>
+        </div>
+      </div>
+    </main>
+
+    <footer class="toast" id="toast" role="status" aria-live="polite">
+      <span class="toast-label" id="toast-label">Πάτα μια περιοχή στην εικόνα.</span>
+    </footer>
+
+    <script src="app.js" defer></script>
+  </body>
+</html>
