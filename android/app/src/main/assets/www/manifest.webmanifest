@@ -1,13 +1,13 @@
 {
   "name": "Tap and Learn",
   "short_name": "Tap & Learn",
-  "description": "Διαδραστικό υλικό — σελίδες και hotspots",
+  "description": "Διαδραστικά βιβλία για παιδιά",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#0f0f14",
-  "theme_color": "#1a1a2e",
+  "background_color": "#fff8f2",
+  "theme_color": "#fff5eb",
   "lang": "el",
   "icons": [
     {

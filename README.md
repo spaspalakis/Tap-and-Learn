@@ -10,7 +10,8 @@
 
 - PC: http://localhost:8080  
 - Κινητό: **όχι** `localhost` — χρησιμοποίησε την IP που εμφανίζει το script, π.χ. `http://192.168.1.10:8080`  
-- Editor: `?editor=1` · καθαρισμός cache: `?clearLs=1`  
+- Homepage: `index.html` · ανάγνωση: `reader.html?lesson=lesson.json` (swipe αριστερά/δεξιά για σελίδες) · editor (μόνο dev): `reader.html?lesson=lesson.json&editor=1` · καθαρισμός cache: `?clearLs=1`
+- Android: immersive — κρυφές μπάρες συστήματος (εμφανίζονται προσωρινά με swipe από άκρο οθόνης)  
 
 ### `adb: command not found`
 

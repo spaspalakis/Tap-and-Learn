@@ -1,23 +1,74 @@
 /**
- * Tap and Learn — σελίδες εγγράφου + hotspots.
+ * Tap and Learn — reader (reader.html): σελίδες + διαδραστικά κουτιά.
+ * ?lesson=lesson.json — ποιο βιβλίο (από homepage)
+ * ?editor=1 — επεξεργασία κουτιών (κρυφό από παιδιά)
  * ?debug=1 — ορατά κουτιά
- * ?editor=1 — σχεδίαση νέων κουτιών, επεξεργασία (id/label/message + θέση/μέγεθος), λήψη lesson.json
  */
 
-const HS_STORAGE_KEY = "tap-and-learn-hotspots-v2";
 /** Μετα-δεδομένα στο ίδιο αντικείμενο localStorage: υπογραφή baseline hotspots από lesson.json ανά page.id */
 const HS_META_KEY = "__baselineSig";
-/** Υπογραφή όλων των hotspots του αρχείου — αν αλλάξει το JSON, σβήνουμε overrides (λύνει κινητά με stale cache). */
-const LS_DIGEST_KEY = "tap-and-learn-lesson-digest";
+
+const params = new URLSearchParams(window.location.search);
+const editorMode = params.has("editor");
+/** APK στο κινητό: μόνο lesson.json από assets, όχι παλιά localStorage του browser. */
+const isNativeApp = /TapAndLearnApp/i.test(navigator.userAgent);
+
+/** @type {string} */
+let lessonPath = resolveLessonPath();
+
+function resolveLessonPath() {
+  const lesson = params.get("lesson")?.trim();
+  if (lesson) return lesson;
+  return "lesson.json";
+}
+
+function hsStorageKey() {
+  const slug = lessonPath.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "") || "default";
+  return `tap-and-learn-hotspots-v2:${slug}`;
+}
+
+function lsDigestKey() {
+  const slug = lessonPath.replace(/[^a-zA-Z0-9]+/g, "-").replace(/^-|-$/g, "") || "default";
+  return `tap-and-learn-lesson-digest:${slug}`;
+}
+
+const READER_HINT = "Πάτα στην εικόνα!";
+
+const ZOOM_MIN = 1;
+const ZOOM_MAX = 3;
+const ZOOM_STEP = 0.25;
+
+let pageZoom = 1;
+/** @type {Map<number, { x: number, y: number }>} */
+const pinchPointers = new Map();
+let pinchStartDist = 0;
+let pinchStartZoom = 1;
+let pinchActive = false;
+
+const SWIPE_MIN_PX = 50;
+const SWIPE_DOM_RATIO = 1.35;
+/** @type {{ x: number; y: number; id: number } | null} */
+let swipePtr = null;
 
 const els = {
   pageImg: document.getElementById("page-img"),
   pageInner: document.getElementById("page-inner"),
+  pageViewport: document.getElementById("page-viewport"),
+  pageZoomHost: document.getElementById("page-zoom-host"),
+  btnZoomIn: document.getElementById("zoom-in"),
+  btnZoomOut: document.getElementById("zoom-out"),
+  zoomLabel: document.getElementById("zoom-label"),
   hotspotLayer: document.getElementById("hotspot-layer"),
   drawLayer: document.getElementById("draw-layer"),
-  pageLabel: document.getElementById("page-label"),
+  pageProgress: document.getElementById("page-progress"),
+  pageDots: document.getElementById("page-dots"),
+  readerTitle: document.getElementById("reader-title"),
   btnPrev: document.getElementById("btn-prev"),
   btnNext: document.getElementById("btn-next"),
+  readerScroll: document.getElementById("reader-scroll"),
+  readerChrome: document.getElementById("reader-chrome"),
+  pagerFab: document.getElementById("pager-fab"),
+  pagerFabLabel: document.getElementById("pager-fab-label"),
   toastLabel: document.getElementById("toast-label"),
   editorPanel: document.getElementById("editor-panel"),
   editorDrawToggle: document.getElementById("editor-draw-toggle"),
@@ -44,11 +95,6 @@ const els = {
   editorSelSave: document.getElementById("editor-sel-save"),
   editorSelClear: document.getElementById("editor-sel-clear"),
 };
-
-const params = new URLSearchParams(window.location.search);
-const editorMode = params.has("editor");
-/** APK στο κινητό: μόνο lesson.json από assets, όχι παλιά localStorage του browser. */
-const isNativeApp = /TapAndLearnApp/i.test(navigator.userAgent);
 
 /** @type {object | null} */
 let lessonFile = null;
@@ -79,7 +125,7 @@ function deepClone(obj) {
 
 function loadHotspotOverrides() {
   try {
-    return JSON.parse(localStorage.getItem(HS_STORAGE_KEY) || "{}");
+    return JSON.parse(localStorage.getItem(hsStorageKey()) || "{}");
   } catch {
     return {};
   }
@@ -87,7 +133,7 @@ function loadHotspotOverrides() {
 
 function saveHotspotOverrides(obj) {
   if (isNativeApp) return;
-  localStorage.setItem(HS_STORAGE_KEY, JSON.stringify(obj));
+  localStorage.setItem(hsStorageKey(), JSON.stringify(obj));
 }
 
 function hasUnexportedOverrides() {
@@ -182,6 +228,243 @@ function getFileHotspotsForPageId(pageId) {
 
 function showToast(text) {
   els.toastLabel.textContent = text;
+}
+
+function updateZoomUi() {
+  if (els.zoomLabel) els.zoomLabel.textContent = `${Math.round(pageZoom * 100)}%`;
+  if (els.btnZoomOut) els.btnZoomOut.disabled = pageZoom <= ZOOM_MIN + 0.001;
+  if (els.btnZoomIn) els.btnZoomIn.disabled = pageZoom >= ZOOM_MAX - 0.001;
+}
+
+function isLandscape() {
+  return window.matchMedia("(orientation: landscape)").matches;
+}
+
+/** Βάση μεγέθους σελίδας πριν το zoom (portrait: πλήρες πλάτος, landscape: γέμισμα οθόνης). */
+function getPageLayoutBase() {
+  const vw = els.pageViewport?.clientWidth ?? 0;
+  const vh = els.pageViewport?.clientHeight ?? 0;
+  const natW = els.pageImg?.naturalWidth ?? 0;
+  const natH = els.pageImg?.naturalHeight ?? 0;
+  if (vw <= 0) return null;
+  if (!natW || !natH) {
+    const oh = els.pageImg?.offsetHeight || 1;
+    return { baseW: vw, baseH: oh };
+  }
+  if (isLandscape() && vh > 0) {
+    const fit = Math.min(vw / natW, vh / natH);
+    return { baseW: natW * fit, baseH: natH * fit };
+  }
+  const baseW = vw;
+  return { baseW, baseH: (vw * natH) / natW };
+}
+
+function centerPageInViewport() {
+  if (!isLandscape() || !els.pageViewport) return;
+  const vp = els.pageViewport;
+  vp.scrollLeft = Math.max(0, (vp.scrollWidth - vp.clientWidth) / 2);
+  vp.scrollTop = Math.max(0, (vp.scrollHeight - vp.clientHeight) / 2);
+}
+
+function layoutPageZoom() {
+  if (!els.pageViewport || !els.pageZoomHost || !els.pageInner) return;
+  const base = getPageLayoutBase();
+  if (!base) return;
+  const z = pageZoom;
+  const landscape = isLandscape();
+  els.pageInner.style.width = `${base.baseW}px`;
+  els.pageInner.style.transform = `scale(${z})`;
+  els.pageInner.style.transformOrigin = "top center";
+  els.pageZoomHost.style.width = `${base.baseW * z}px`;
+  els.pageZoomHost.style.height = `${Math.max(1, base.baseH * z)}px`;
+  updateZoomUi();
+  syncViewportOverflow();
+  if (landscape && z <= 1) {
+    requestAnimationFrame(() => {
+      centerPageInViewport();
+      syncViewportOverflow();
+    });
+  }
+}
+
+function syncViewportOverflow() {
+  if (!els.pageViewport) return;
+  const allowPan =
+    pageZoom > 1 ||
+    (isLandscape() &&
+      (els.pageViewport.scrollWidth > els.pageViewport.clientWidth + 2 ||
+        els.pageViewport.scrollHeight > els.pageViewport.clientHeight + 2));
+  els.pageViewport.style.overflow = allowPan ? "auto" : "hidden";
+}
+
+function setPageZoom(z) {
+  pageZoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+  layoutPageZoom();
+}
+
+function resetPageZoom() {
+  setPageZoom(1);
+  if (els.pageViewport) {
+    if (isLandscape()) {
+      requestAnimationFrame(centerPageInViewport);
+    } else {
+      els.pageViewport.scrollLeft = 0;
+      els.pageViewport.scrollTop = 0;
+    }
+  }
+}
+
+function pinchDistance() {
+  const pts = [...pinchPointers.values()];
+  if (pts.length < 2) return 0;
+  const dx = pts[1].x - pts[0].x;
+  const dy = pts[1].y - pts[0].y;
+  return Math.hypot(dx, dy);
+}
+
+function bindPageZoom() {
+  if (!els.pageViewport) return;
+
+  els.btnZoomIn?.addEventListener("click", () => setPageZoom(pageZoom + ZOOM_STEP));
+  els.btnZoomOut?.addEventListener("click", () => setPageZoom(pageZoom - ZOOM_STEP));
+
+  const onResize = () => layoutPageZoom();
+  window.addEventListener("resize", onResize);
+  window.addEventListener("orientationchange", () => {
+    setTimeout(layoutPageZoom, 100);
+  });
+
+  els.pageViewport.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (drawMode || e.pointerType === "mouse") return;
+      pinchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinchPointers.size === 2) {
+        swipePtr = null;
+        pinchActive = true;
+        pinchStartDist = pinchDistance();
+        pinchStartZoom = pageZoom;
+      }
+    },
+    { passive: true }
+  );
+
+  els.pageViewport.addEventListener(
+    "pointermove",
+    (e) => {
+      if (!pinchPointers.has(e.pointerId)) return;
+      pinchPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (!pinchActive || pinchPointers.size < 2 || pinchStartDist < 8) return;
+      const dist = pinchDistance();
+      const ratio = dist / pinchStartDist;
+      setPageZoom(pinchStartZoom * ratio);
+    },
+    { passive: true }
+  );
+
+  const endPinch = (e) => {
+    pinchPointers.delete(e.pointerId);
+    if (pinchPointers.size < 2) {
+      pinchActive = false;
+      pinchStartDist = 0;
+    }
+  };
+
+  els.pageViewport.addEventListener("pointerup", endPinch, { passive: true });
+  els.pageViewport.addEventListener("pointercancel", endPinch, { passive: true });
+
+  layoutPageZoom();
+}
+
+function trySwipePageChange(dx, dy) {
+  if (Math.abs(dx) < SWIPE_MIN_PX) return;
+  if (Math.abs(dx) < Math.abs(dy) * SWIPE_DOM_RATIO) return;
+  if (dx < 0) showPage(pageIndex + 1);
+  else showPage(pageIndex - 1);
+}
+
+function bindPageSwipe() {
+  const el = document.getElementById("page-frame") || els.pageViewport;
+  if (!el) return;
+
+  /** @param {number} x @param {number} y @param {number | string} id */
+  const onSwipeStart = (x, y, id) => {
+    if (drawMode || activeEditDrag) return;
+    swipePtr = { x, y, id };
+  };
+
+  /** @param {number} x @param {number} y @param {number | string} id */
+  const onSwipeEnd = (x, y, id) => {
+    if (!swipePtr || swipePtr.id !== id) return;
+    if (pinchActive) {
+      swipePtr = null;
+      return;
+    }
+    const dx = x - swipePtr.x;
+    const dy = y - swipePtr.y;
+    swipePtr = null;
+    trySwipePageChange(dx, dy);
+  };
+
+  el.addEventListener(
+    "touchstart",
+    (e) => {
+      if (drawMode || activeEditDrag) return;
+      if (e.touches.length !== 1) {
+        swipePtr = null;
+        return;
+      }
+      const t = e.touches[0];
+      onSwipeStart(t.clientX, t.clientY, `t-${t.identifier}`);
+    },
+    { passive: true }
+  );
+
+  el.addEventListener(
+    "touchend",
+    (e) => {
+      if (!swipePtr) return;
+      const t = e.changedTouches[0];
+      if (!t || `t-${t.identifier}` !== swipePtr.id) return;
+      onSwipeEnd(t.clientX, t.clientY, swipePtr.id);
+    },
+    { passive: true }
+  );
+
+  el.addEventListener(
+    "touchcancel",
+    () => {
+      swipePtr = null;
+    },
+    { passive: true }
+  );
+
+  el.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (e.pointerType === "touch") return;
+      if (e.button !== 0 || drawMode || activeEditDrag) return;
+      onSwipeStart(e.clientX, e.clientY, e.pointerId);
+    },
+    { passive: true }
+  );
+
+  el.addEventListener(
+    "pointerup",
+    (e) => {
+      if (e.pointerType === "touch") return;
+      onSwipeEnd(e.clientX, e.clientY, e.pointerId);
+    },
+    { passive: true }
+  );
+
+  el.addEventListener(
+    "pointercancel",
+    (e) => {
+      if (swipePtr?.id === e.pointerId) swipePtr = null;
+    },
+    { passive: true }
+  );
 }
 
 function vibrateShort() {
@@ -296,12 +579,117 @@ function renderHotspots(page) {
   });
 }
 
+function updatePagerFabLabel() {
+  const n = lesson.pages.length;
+  if (els.pagerFabLabel && n) {
+    els.pagerFabLabel.textContent = `Σελ. ${pageIndex + 1}/${n}`;
+  }
+}
+
+function updateLandscapeChromeUi() {
+  const landscape = isLandscape();
+  if (els.pagerFab) els.pagerFab.hidden = !landscape;
+  const homeFab = document.getElementById("home-fab");
+  if (homeFab) homeFab.hidden = !landscape;
+}
+
+function hideLandscapeChrome() {
+  if (!isLandscape()) return;
+  document.body.classList.remove("pager-open");
+  document.body.classList.add("chrome-collapsed");
+  if (els.readerScroll) els.readerScroll.scrollTop = 0;
+  updateLandscapeChromeUi();
+  requestAnimationFrame(() => layoutPageZoom());
+}
+
+function showLandscapeChrome() {
+  if (isLandscape()) {
+    document.body.classList.add("pager-open");
+    document.body.classList.remove("chrome-collapsed");
+  } else {
+    document.body.classList.remove("chrome-collapsed");
+    els.readerScroll?.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  updateLandscapeChromeUi();
+  requestAnimationFrame(() => layoutPageZoom());
+}
+
+function toggleLandscapePager() {
+  if (document.body.classList.contains("pager-open")) {
+    hideLandscapeChrome();
+  } else {
+    showLandscapeChrome();
+  }
+}
+
+function applyLandscapeChromeLayout() {
+  if (!els.readerScroll) return;
+  if (isLandscape()) {
+    document.body.classList.remove("pager-open");
+    requestAnimationFrame(() => hideLandscapeChrome());
+  } else {
+    document.body.classList.remove("chrome-collapsed", "pager-open");
+    els.readerScroll.scrollTop = 0;
+    updateLandscapeChromeUi();
+    syncViewportOverflow();
+    requestAnimationFrame(() => layoutPageZoom());
+  }
+}
+
+function onReaderScroll() {
+  if (isLandscape() || !els.readerScroll || !els.readerChrome) return;
+  const h = els.readerChrome.offsetHeight;
+  const st = els.readerScroll.scrollTop;
+  const collapsed = st >= Math.max(0, h - 16);
+  document.body.classList.toggle("chrome-collapsed", collapsed);
+  updateLandscapeChromeUi();
+  syncViewportOverflow();
+}
+
+function bindLandscapeChrome() {
+  if (!els.readerScroll) return;
+
+  els.pagerFab?.addEventListener("click", () => {
+    if (isLandscape()) toggleLandscapePager();
+    else showLandscapeChrome();
+  });
+
+  els.readerScroll.addEventListener("scroll", onReaderScroll, { passive: true });
+
+  const onOrient = () => {
+    setTimeout(() => {
+      layoutPageZoom();
+      applyLandscapeChromeLayout();
+    }, 120);
+  };
+  window.addEventListener("orientationchange", onOrient);
+  window.addEventListener("resize", onOrient);
+
+  applyLandscapeChromeLayout();
+  updateLandscapeChromeUi();
+}
+
 function updatePager() {
   const n = lesson.pages.length;
-  els.btnPrev.disabled = pageIndex <= 0;
-  els.btnNext.disabled = pageIndex >= n - 1;
-  const p = lesson.pages[pageIndex];
-  els.pageLabel.textContent = p ? `${pageIndex + 1} / ${n} — ${p.title}` : "—";
+  if (els.btnPrev) els.btnPrev.disabled = pageIndex <= 0;
+  if (els.btnNext) els.btnNext.disabled = pageIndex >= n - 1;
+  if (els.pageProgress) {
+    els.pageProgress.textContent = n ? `Σελίδα ${pageIndex + 1} από ${n}` : "—";
+  }
+  updatePagerFabLabel();
+  if (els.pageDots) {
+    els.pageDots.replaceChildren();
+    for (let i = 0; i < n; i++) {
+      const dot = document.createElement("button");
+      dot.type = "button";
+      dot.className = "page-dot" + (i === pageIndex ? " is-active" : "");
+      dot.setAttribute("role", "tab");
+      dot.setAttribute("aria-selected", i === pageIndex ? "true" : "false");
+      dot.setAttribute("aria-label", `Σελίδα ${i + 1}`);
+      dot.addEventListener("click", () => showPage(i));
+      els.pageDots.appendChild(dot);
+    }
+  }
 }
 
 function clearDrawPreview() {
@@ -407,7 +795,7 @@ function resetHotspotsPage(pageId) {
 }
 
 function resetHotspotsAll() {
-  localStorage.removeItem(HS_STORAGE_KEY);
+  localStorage.removeItem(hsStorageKey());
   mergeLessonFromFileAndStorage();
 }
 
@@ -738,15 +1126,24 @@ function showPage(i) {
     const cur = lesson.pages[pageIndex];
     renderHotspots(cur);
     refreshEditorList();
+    requestAnimationFrame(() => {
+      layoutPageZoom();
+      if (isLandscape()) hideLandscapeChrome();
+    });
   };
 
+  resetPageZoom();
   els.pageImg.onload = applyWhenReady;
   els.pageImg.src = page.image;
   if (els.pageImg.complete) applyWhenReady();
 
   updatePager();
   clearDrawPreview();
-  if (!editorMode) showToast("Πάτα μια περιοχή στην εικόνα.");
+  if (!editorMode && pageIndex === 0 && !isLandscape()) showReaderHint();
+}
+
+function showReaderHint() {
+  showToast(READER_HINT);
 }
 
 function exportLessonJson() {
@@ -808,9 +1205,17 @@ function bindDrawLayer() {
   els.drawLayer.addEventListener("pointercancel", finishDraw);
 }
 
+function readerUrlWithoutEditor() {
+  const q = new URLSearchParams();
+  q.set("lesson", lessonPath);
+  return `reader.html?${q.toString()}`;
+}
+
 function initEditor() {
   els.editorPanel.hidden = false;
   document.body.classList.add("debug-hotspots");
+  const exit = document.getElementById("editor-exit");
+  if (exit) exit.href = readerUrlWithoutEditor();
 
   els.editorDrawToggle.addEventListener("click", () => setDrawMode(!drawMode));
 
@@ -888,15 +1293,15 @@ function initEditor() {
 async function loadLesson() {
   const q = new URLSearchParams(window.location.search);
   if (q.has("clearLs")) {
-    localStorage.removeItem(HS_STORAGE_KEY);
-    localStorage.removeItem(LS_DIGEST_KEY);
+    localStorage.removeItem(hsStorageKey());
+    localStorage.removeItem(lsDigestKey());
     q.delete("clearLs");
     const qs = q.toString();
     window.location.replace(`${window.location.pathname}${qs ? `?${qs}` : ""}${window.location.hash}`);
     return;
   }
 
-  const url = `lesson.json?cb=${Date.now()}`;
+  const url = `${lessonPath}${lessonPath.includes("?") ? "&" : "?"}cb=${Date.now()}`;
   const res = await fetch(url, {
     cache: "no-store",
     headers: {
@@ -904,16 +1309,20 @@ async function loadLesson() {
       Pragma: "no-cache",
     },
   });
-  if (!res.ok) throw new Error(`lesson.json: ${res.status}`);
+  if (!res.ok) throw new Error(`${lessonPath}: ${res.status}`);
   lessonFile = await res.json();
   if (!lessonFile.pages?.length) throw new Error("Άδειο lesson.pages");
 
-  const digest = digestLessonHotspots(lessonFile);
-  const prevDigest = localStorage.getItem(LS_DIGEST_KEY);
-  if (prevDigest !== null && prevDigest !== digest) {
-    localStorage.removeItem(HS_STORAGE_KEY);
+  if (els.readerTitle && lessonFile.title) {
+    els.readerTitle.textContent = lessonFile.title.replace(/^Tap and Learn\s*—\s*/i, "").trim() || lessonFile.title;
   }
-  localStorage.setItem(LS_DIGEST_KEY, digest);
+
+  const digest = digestLessonHotspots(lessonFile);
+  const prevDigest = localStorage.getItem(lsDigestKey());
+  if (prevDigest !== null && prevDigest !== digest) {
+    localStorage.removeItem(hsStorageKey());
+  }
+  localStorage.setItem(lsDigestKey(), digest);
 
   mergeLessonFromFileAndStorage();
   showPage(0);
@@ -943,7 +1352,14 @@ if (params.has("debug")) {
   document.body.classList.add("debug-hotspots");
 }
 
-loadLesson().catch((err) => {
-  console.error(err);
-  showToast(`Σφάλμα φόρτωσης: ${err.message}`);
-});
+if (!els.pageImg) {
+  console.warn("app.js: όχι σελίδα reader — χρησιμοποίησε reader.html");
+} else {
+  bindPageZoom();
+  bindPageSwipe();
+  bindLandscapeChrome();
+  loadLesson().catch((err) => {
+    console.error(err);
+    showToast(`Σφάλμα: ${err.message}`);
+  });
+}

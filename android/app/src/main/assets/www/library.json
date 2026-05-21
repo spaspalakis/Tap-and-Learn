@@ -1,0 +1,12 @@
+{
+  "books": [
+    {
+      "id": "english-doc",
+      "title": "Αγγλικά — σελίδες",
+      "subtitle": "2 σελίδες",
+      "lesson": "lesson.json",
+      "cover": "assets/doc/page-1.png",
+      "color": "#FFB347"
+    }
+  ]
+}
